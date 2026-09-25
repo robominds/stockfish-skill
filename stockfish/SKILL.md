@@ -1,129 +1,71 @@
 ---
 name: stockfish
-description: Use this skill when the user asks to analyze a chess position, get the best move, evaluate a FEN string, check a chess move sequence, invokes /stockfish, asks "what should I play here?", "what's the best move?", or provides a FEN string and wants engine analysis. Use whenever there is a specific chess position to evaluate with an engine.
+description: Use when the user wants a chess position analyzed with an engine (best move, evaluation, candidate lines, "what should I play here?"), asks whether a chess move is legal in a position (e.g. "is Nf3 legal here?", "can Black castle?"), gives a FEN string or a move sequence in SAN or UCI, or invokes /stockfish.
 allowed-tools: Bash
 ---
 
-# Stockfish Chess Analysis
+# Stockfish Chess Analysis and Move Validation
 
-Analyze chess positions using the local Stockfish engine via UCI. Works with FEN strings or UCI move sequences.
+Commands needing python-chess run under `~/.claude/skills/stockfish/.venv/bin/python`. Never hand-translate SAN to UCI: pass SAN to the tools (`--san`, `--san-moves`) and let python-chess convert it.
 
 ## Setup Check
 
-Before first use, verify Stockfish is installed:
-
 ```bash
 python3 ~/.claude/skills/stockfish/scripts/find_stockfish.py
+~/.claude/skills/stockfish/.venv/bin/python -c "import chess"
 ```
 
-If not found:
-- macOS: `brew install stockfish`
-- Linux: `sudo apt install stockfish` or `sudo dnf install stockfish`
-- Override path: `export STOCKFISH_PATH=/path/to/stockfish`
+- Stockfish missing: `brew install stockfish` (macOS), `sudo apt install stockfish` (Linux), or `export STOCKFISH_PATH=/path/to/stockfish`.
+- venv missing or `import chess` fails: run `install.sh` from the skill's source repo (creates `~/.claude/skills/stockfish/.venv` with python-chess).
 
-## Invocation
-
-Always run analysis from the skill's scripts directory using absolute path:
+## Legality Check
 
 ```bash
-python3 ~/.claude/skills/stockfish/scripts/analyze.py [OPTIONS]
+~/.claude/skills/stockfish/.venv/bin/python ~/.claude/skills/stockfish/scripts/validate_move.py \
+  --fen "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1" \
+  --san "Nf3"          # or: --uci "g1f3"; add --format json for machine output
 ```
 
-### From a Move Sequence
+| Exit | Meaning |
+|---|---|
+| `0` | Legal; prints SAN and UCI forms plus capture/check/promotion details |
+| `1` | Illegal in this position (or ambiguous SAN) |
+| `2` | Bad input: invalid FEN, malformed move, or python-chess missing |
 
-When the user provides moves in any order notation:
+Legality depends on the full FEN: side to move, castling rights, en passant square. `O-O` means castling for whichever side is to move.
+
+## Analysis
 
 ```bash
-python3 ~/.claude/skills/stockfish/scripts/analyze.py \
-  --mode multipv \
-  --moves "e2e4 e7e5 g1f3 b8c6 f1b5" \
-  --lines 3 \
-  --depth 18
+~/.claude/skills/stockfish/.venv/bin/python ~/.claude/skills/stockfish/scripts/analyze.py \
+  --san-moves "e4 e5 Nf3 Nc6 Bb5" --mode multipv --lines 3 --depth 18
 ```
 
-### From a FEN String
-
-```bash
-python3 ~/.claude/skills/stockfish/scripts/analyze.py \
-  --mode multipv \
-  --fen "r1bqkbnr/pppp1ppp/2n5/1B2p3/4P3/5N2/PPPP1PPP/RNBQK2R b KQkq - 3 3" \
-  --lines 3 \
-  --depth 18
-```
-
-### Best Move Only
-
-```bash
-python3 ~/.claude/skills/stockfish/scripts/analyze.py \
-  --mode best-move \
-  --fen "..." \
-  --depth 20
-```
-
-### Deep Analysis
-
-```bash
-python3 ~/.claude/skills/stockfish/scripts/analyze.py \
-  --mode multipv \
-  --fen "..." \
-  --lines 5 \
-  --depth 25
-```
-
-### Time-Limited Analysis
-
-```bash
-python3 ~/.claude/skills/stockfish/scripts/analyze.py \
-  --mode multipv \
-  --fen "..." \
-  --movetime 3000 \
-  --lines 3
-```
-
-## Options Reference
+Use `--fen "<FEN>"` for a given position. Moves (`--san-moves` or `--moves`) are applied from `--fen` if given, else from the start position. With UCI-only input (`--fen`, `--moves`), plain `python3` also works.
 
 | Option | Default | Description |
 |---|---|---|
 | `--mode` | `multipv` | `best-move`, `multipv`, or `evaluate` |
-| `--fen` | — | FEN string (use instead of --moves) |
-| `--moves` | `""` | UCI moves from startpos, space-separated |
-| `--depth` | `18` | Search depth (12=fast, 18=good, 24+=deep) |
-| `--movetime` | `0` | Search time in ms (overrides --depth if >0) |
-| `--lines` | `3` | Top moves to show in multipv mode |
-
-## Move Notation Translation
-
-Users often give SAN notation. Translate to UCI long algebraic before passing to `--moves`:
-
-| SAN | UCI | Notes |
-|---|---|---|
-| `e4` | `e2e4` | Include source rank for pawns |
-| `Nf3` | `g1f3` | Include full source square |
-| `O-O` | `e1g1` | White kingside castle |
-| `O-O-O` | `e1c1` | White queenside castle |
-| `o-o` | `e8g8` | Black kingside castle |
-| `exd5` | `e4d5` | Include source file+rank for captures |
-| `e8=Q` | `e7e8q` | Append promotion piece letter |
-
-If the user provides a FEN, use `--fen` instead of translating moves.
+| `--fen` | start position | Position to analyze (all 6 FEN fields) |
+| `--san-moves` | — | SAN moves, e.g. `"e4 e5 Nf3"` or `"1. e4 e5 2. Nf3"` (needs venv python) |
+| `--moves` | — | UCI moves, e.g. `"e2e4 e7e5 g1f3"` (exclusive with `--san-moves`) |
+| `--depth` | `18` | 12 = quick (~0.3s), 18 = normal (~1-3s), 24+ = deep (5-15s+) |
+| `--movetime` | `0` | Search time in ms; overrides `--depth` when > 0 |
+| `--lines` | `3` | Number of candidate lines in multipv mode |
 
 ## Interpreting Output
 
-- **Score in pawns**: `+0.5` = slight White advantage, `+2.0` = significant, `+5.0` = decisive
-- **Negative scores** favor Black
-- **"Mate in N"**: Stockfish sees forced checkmate in N moves
-- **Move notation**: source+destination (e.g., `e2e4`, `g1f3`, `e1g1` = kingside castle)
-
-## Default Depths
-
-| Use case | Depth | Typical time |
-|---|---|---|
-| Quick check | 12 | ~0.3s |
-| Normal analysis | 18 | ~1–3s |
-| Deep analysis | 24 | ~5–15s |
-| Maximum | 30+ | 30s+ |
+- Scores are normalized to White's view: `+0.5` slight White edge, `+2.0` significant, `+5.0` decisive; negative favors Black.
+- `Mate in N (White wins)` / `Mated in N (Black wins)`: forced mate seen.
+- Engine moves are UCI (`g1f3`, `e1g1` = White O-O, `e8g8` = Black O-O, `e7e8q` = promotion). When reporting to the user, give SAN; confirm a conversion with `validate_move.py --uci <move>` if unsure.
 
 ## Reference Files
 
-- `references/uci-protocol.md` — Full UCI command/response reference for debugging
-- `references/fen-notation.md` — FEN format, common positions, SAN→UCI translation guide
+- `references/fen-notation.md`: FEN fields, common positions, SAN vs UCI, validation outcomes
+- `references/uci-protocol.md`: raw UCI commands and responses, for debugging the engine
+
+## Authorship
+
+- Human author: Mark Castelluccio
+- AI assistance: Claude (Claude Code)
+- AI assistance (move validator): GPT-5.3-Codex (GitHub Copilot)

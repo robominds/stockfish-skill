@@ -4,13 +4,21 @@ Stockfish Chess Analysis Script
 Wraps the UCI protocol for position analysis.
 
 Usage:
-  analyze.py --mode best-move [--fen FEN | --moves MOVES] [--depth N] [--movetime MS]
-  analyze.py --mode multipv   [--fen FEN | --moves MOVES] [--lines N] [--depth N]
-  analyze.py --mode evaluate  [--fen FEN | --moves MOVES] [--depth N]
+  analyze.py --mode best-move [--fen FEN] [--moves UCI | --san-moves SAN] [--depth N] [--movetime MS]
+  analyze.py --mode multipv   [--fen FEN] [--moves UCI | --san-moves SAN] [--lines N] [--depth N]
+  analyze.py --mode evaluate  [--fen FEN] [--moves UCI | --san-moves SAN] [--depth N]
+
+Moves are applied from --fen if given, otherwise from the start position.
+--moves (UCI) needs only the standard library; --san-moves needs python-chess
+(use ~/.claude/skills/stockfish/.venv/bin/python).
 
 Exit codes:
   0  Success, analysis printed to stdout
   1  Error (binary not found, invalid position, timeout)
+
+Authorship:
+  Human author: Mark Castelluccio
+  AI assistance: Claude (Claude Code)
 """
 
 import argparse
@@ -93,11 +101,10 @@ class StockfishEngine:
         self._send(f"setoption name MultiPV value {n}")
 
     def set_position(self, fen: Optional[str], moves: Optional[str]) -> None:
-        if fen:
-            cmd = f"position fen {fen}"
-        else:
-            moves = (moves or "").strip()
-            cmd = "position startpos" + (f" moves {moves}" if moves else "")
+        moves = (moves or "").strip()
+        cmd = f"position fen {fen}" if fen else "position startpos"
+        if moves:
+            cmd += f" moves {moves}"
         self._send(cmd)
 
     def go(self, depth: int, movetime: int) -> list[str]:
@@ -224,16 +231,46 @@ def pv_to_display(pv: list[str]) -> str:
 
 
 def side_from_fen(fen: Optional[str], moves: Optional[str]) -> str:
-    """Determine which side is to move."""
+    """Determine which side is to move after applying moves to fen/startpos."""
+    side = "w"
     if fen:
         parts = fen.split()
-        if len(parts) >= 2:
-            return parts[1]
-    # Count moves from startpos
-    if moves:
-        count = len(moves.strip().split())
-        return "b" if count % 2 == 1 else "w"
-    return "w"
+        if len(parts) >= 2 and parts[1] in ("w", "b"):
+            side = parts[1]
+    count = len(moves.split()) if moves else 0
+    if count % 2 == 1:
+        side = "b" if side == "w" else "w"
+    return side
+
+
+def san_to_uci(san_moves: str, fen: Optional[str]) -> str:
+    """Convert a SAN move sequence (e.g. '1. e4 e5 2. Nf3') to UCI using python-chess."""
+    try:
+        import chess  # type: ignore
+    except ImportError:
+        raise RuntimeError(
+            "--san-moves requires python-chess, which this interpreter lacks.\n"
+            "Run with: ~/.claude/skills/stockfish/.venv/bin/python "
+            "~/.claude/skills/stockfish/scripts/analyze.py ...\n"
+            "(create the venv with the skill's install.sh), or pass UCI via --moves."
+        )
+    try:
+        board = chess.Board(fen) if fen else chess.Board()
+    except ValueError as e:
+        raise RuntimeError(f"Invalid FEN: {e}")
+    uci: list[str] = []
+    for tok in san_moves.split():
+        # Skip move numbers ("1.", "1...", "12.") and PGN results.
+        if tok.rstrip(".").isdigit() or tok in ("1-0", "0-1", "1/2-1/2", "*"):
+            continue
+        tok = tok.split(".")[-1] if "." in tok else tok  # "1.e4" -> "e4"
+        try:
+            move = board.parse_san(tok)
+        except ValueError as e:
+            raise RuntimeError(f"Bad SAN move {tok!r} at ply {len(uci) + 1}: {e}")
+        uci.append(move.uci())
+        board.push(move)
+    return " ".join(uci)
 
 
 # ---------------------------------------------------------------------------
@@ -268,10 +305,9 @@ def run_analysis(
     side = side_from_fen(fen, moves)
 
     # Display position header
-    if fen:
-        pos_display = fen
-    else:
-        pos_display = "startpos" + (f" moves {moves}" if moves and moves.strip() else "")
+    pos_display = fen if fen else "startpos"
+    if moves and moves.strip():
+        pos_display += f" moves {moves.strip()}"
     print(f"Position: {pos_display}")
 
     # Parse
@@ -322,9 +358,15 @@ def main() -> None:
         help="Analysis mode (default: multipv)",
     )
     parser.add_argument("--fen", help="FEN string for the position")
-    parser.add_argument(
+    move_group = parser.add_mutually_exclusive_group()
+    move_group.add_argument(
         "--moves",
-        help="Space-separated UCI moves from startpos (e.g. 'e2e4 e7e5 g1f3')",
+        help="Space-separated UCI moves from startpos or --fen (e.g. 'e2e4 e7e5 g1f3')",
+    )
+    move_group.add_argument(
+        "--san-moves",
+        help="Space-separated SAN moves from startpos or --fen (e.g. 'e4 e5 Nf3'); "
+        "needs python-chess",
     )
     parser.add_argument(
         "--depth",
@@ -346,11 +388,10 @@ def main() -> None:
     )
     args = parser.parse_args()
 
-    if not args.fen and not (args.moves is not None):
-        # Default to startpos
-        args.moves = ""
-
     try:
+        if args.san_moves is not None:
+            args.moves = san_to_uci(args.san_moves, args.fen)
+            print(f"SAN moves: {args.san_moves.strip()}")
         run_analysis(
             fen=args.fen,
             moves=args.moves,

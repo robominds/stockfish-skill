@@ -103,9 +103,9 @@ rnbqkbnr/pppp1ppp/4p3/8/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 2
 8/8/8/8/8/8/8/R3K2k w Q - 0 1
 ```
 
-### Mate in 1 (White to move): Rb1-b8#
+### Mate in 1 (White to move): Rh8# (UCI `h1h8`)
 ```
-k7/8/8/8/8/8/R7/1R5K w - - 0 1
+k7/8/1K6/8/8/8/8/7R w - - 0 1
 ```
 
 ---
@@ -159,23 +159,47 @@ Chess notation comes in two forms:
 
 | Notation | Example | Used by |
 |---|---|---|
-| SAN (Standard Algebraic) | `Nf3`, `e4`, `O-O`, `exd5` | PGN files, chess books |
-| UCI Long Algebraic | `g1f3`, `e2e4`, `e1g1`, `e4d5` | Stockfish, all UCI engines |
+| SAN (Standard Algebraic) | `Nf3`, `e4`, `O-O`, `exd5`, `e8=Q` | PGN files, chess books, people |
+| UCI Long Algebraic | `g1f3`, `e2e4`, `e1g1`, `e4d5`, `e7e8q` | Stockfish, all UCI engines |
 
-When passing moves to `analyze.py --moves`, use **UCI long algebraic**.
+SAN depends on the position: the source square is implied, and case never encodes
+color (`O-O` is kingside castling for whichever side is to move; piece letters are
+always uppercase, pawn files lowercase). Converting SAN to UCI by hand is
+error-prone, so let python-chess do it:
 
-### SAN to UCI Conversion
+- `analyze.py --san-moves "e4 e5 Nf3"` converts a SAN sequence (from startpos or `--fen`).
+- `validate_move.py --fen "<FEN>" --san "O-O"` checks one SAN move and prints its UCI form.
 
-| SAN | UCI | Notes |
+Both must run under `~/.claude/skills/stockfish/.venv/bin/python`.
+
+UCI forms worth knowing when reading engine output:
+
+| UCI | Meaning |
+|---|---|
+| `e1g1` / `e1c1` | White castles kingside / queenside |
+| `e8g8` / `e8c8` | Black castles kingside / queenside |
+| `e7e8q` | Pawn promotes to queen (`n`, `b`, `r` for underpromotion) |
+
+---
+
+## Move Validation Outcomes (`validate_move.py`)
+
+| Error | Exit | Meaning |
 |---|---|---|
-| `e4` | `e2e4` | Pawn — include source rank |
-| `Nf3` | `g1f3` | Knight — include full source square |
-| `Bb5` | `f1b5` | Bishop — include full source square |
-| `O-O` | `e1g1` | White kingside castle |
-| `O-O-O` | `e1c1` | White queenside castle |
-| `o-o` | `e8g8` | Black kingside castle |
-| `o-o-o` | `e8c8` | Black queenside castle |
-| `exd5` | `e4d5` | Capture — include source file + rank |
-| `e8=Q` | `e7e8q` | Promotion — append piece letter |
+| (none, `LEGAL`) | 0 | Move is legal in the position |
+| `illegal_move` | 1 | Move parses but is not legal in this position |
+| `ambiguous_san` | 1 | SAN matches more than one legal move (add file/rank, e.g. `Nbd2`) |
+| `invalid_fen` | 2 | FEN cannot be parsed into a board |
+| `invalid_uci` | 2 | UCI text is malformed (wrong squares/format) |
+| `invalid_san` | 2 | SAN text is malformed |
 
-When translating ambiguous SAN (multiple pieces can reach the same square), determine the source square from the board position context.
+Legality is judged in the exact position the FEN describes, including side to move,
+castling rights, and en passant square.
+
+---
+
+## Authorship
+
+- Human author: Mark Castelluccio
+- AI assistance: Claude (Claude Code)
+- AI assistance (validation outcomes, from chess-move-validator): GPT-5.3-Codex (GitHub Copilot)
